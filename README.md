@@ -30,6 +30,7 @@ Enroll speakers once with a few audio samples, then identify them in any recordi
 - :floppy_disk: **Save/load speaker profiles** -- persist enrolled speakers to disk and reuse across sessions
 - :white_check_mark: **Pydantic result models** -- fully typed, validated, immutable result objects
 - :speech_balloon: **Built-in transcription** -- plug in OpenAI, Groq, Fireworks, Whisper, or Deepgram to get "who said what"
+- :studio_microphone: **Diarize-only mode** -- lightweight speaker timeline without enrollment, with optional VTT annotation for use with transcription tools
 
 ## Quick Start
 
@@ -169,6 +170,33 @@ voicetag transcribe interview.wav --provider groq --language he
 voicetag transcribe meeting.wav --provider deepgram
 ```
 
+### Diarize only (no enrollment required)
+
+Run speaker diarization without enrolling speakers. Useful for quickly identifying speaker turns in recordings.
+
+```bash
+voicetag diarize meeting.m4a --device mps
+```
+
+```
+Speaker Timeline — meeting.m4a
++--------------+-----------+-----------+-----------+
+| Speaker      | Start     | End       | Duration  |
++--------------+-----------+-----------+-----------+
+| SPEAKER_00   | 00:00.233 | 00:17.716 | 00:17.483 |
+| SPEAKER_01   | 00:17.885 | 01:24.608 | 01:06.723 |
+| SPEAKER_00   | 01:29.435 | 01:32.489 | 00:03.054 |
++--------------+-----------+-----------+-----------+
+```
+
+Annotate an existing VTT transcript with speaker labels:
+
+```bash
+voicetag diarize meeting.m4a --vtt meeting.vtt --device mps
+```
+
+This writes `meeting_diarized.vtt` with speaker labels prepended to each cue. See [DIARIZE.md](DIARIZE.md) for a complete workflow combining diarization with [transcript-critic](https://github.com/jftuga/transcript-critic) for speaker-attributed transcript analysis.
+
 ### Manage profiles
 
 ```bash
@@ -192,6 +220,7 @@ voicetag identify --help
 | `--hf-token TEXT` | HuggingFace API token |
 | `--device TEXT` | Torch device: `cpu`, `cuda`, `mps` |
 | `--unknown-only` | Skip speaker matching, just diarize |
+| `--vtt PATH` | VTT file to annotate with speaker labels (diarize only) |
 
 ## API Reference
 
