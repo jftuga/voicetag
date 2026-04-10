@@ -98,10 +98,23 @@ class Diarizer:
         try:
             import warnings
 
+            import soundfile as sf
+            import torch
+
+            # Pre-load audio with soundfile and pass as a waveform dict.
+            # This bypasses torchcodec which rejects compressed formats
+            # (m4a, mp3) due to strict sample count validation from
+            # encoder padding.
+            audio_data, sample_rate = sf.read(str(audio_path), dtype="float32")
+            if audio_data.ndim > 1:
+                audio_data = audio_data.mean(axis=1)
+            waveform = torch.from_numpy(audio_data).unsqueeze(0)
+            audio_input = {"waveform": waveform, "sample_rate": sample_rate}
+
             # Suppress pyannote TF32 and std warnings
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                annotation = self._pipeline(str(audio_path))
+                annotation = self._pipeline(audio_input)
             segments = self._parse_annotation(annotation)
             logger.info("Diarization complete: {} segments detected", len(segments))
             return segments

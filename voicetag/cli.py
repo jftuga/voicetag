@@ -83,6 +83,137 @@ app.add_typer(profiles_app, name="profiles")
 
 
 @app.command()
+def diarize(
+    audio_file: Path = typer.Argument(
+        ..., help="Audio file to diarize.", exists=True
+    ),
+    vtt: Optional[Path] = typer.Option(
+        None, "--vtt", help="VTT file to annotate with speaker labels."
+    ),
+    output: Optional[Path] = typer.Option(
+        None, "--output", "-o", help="Save diarization results as JSON to this path."
+    ),
+    hf_token: Optional[str] = typer.Option(
+        None, "--hf-token", envvar="HF_TOKEN", help="HuggingFace API token."
+    ),
+    device: str = typer.Option("cpu", "--device", help="Torch device (cpu, cuda, mps)."),
+) -> None:
+    """Run speaker diarization only (no embedding or profile matching).
+
+    Outputs a speaker timeline showing when each speaker starts and stops.
+    With --vtt, annotates an existing VTT transcript with speaker labels.
+    """
+    import time
+
+    from voicetag.diarizer import Diarizer
+    from voicetag.utils import load_audio, validate_audio_path
+
+    try:
+        validate_audio_path(str(audio_file))
+    except VoiceTagError as exc:
+        err_console.print(Panel(str(exc), title="[red]Error[/red]", border_style="red"))
+        raise typer.Exit(code=1)
+
+    if vtt is not None and not vtt.exists():
+        err_console.print(
+            Panel(
+                f"VTT file not found: [bold]{vtt}[/bold]",
+                title="[red]Error[/red]",
+                border_style="red",
+            )
+        )
+        raise typer.Exit(code=1)
+
+    try:
+        diarizer = Diarizer(hf_token=hf_token, device=device)
+
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            console=console,
+        ) as progress:
+            progress.add_task("Diarizing speakers…", total=None)
+            start_time = time.monotonic()
+            segments = diarizer.diarize(str(audio_file))
+            elapsed = time.monotonic() - start_time
+
+        audio, sr = load_audio(str(audio_file))
+        audio_duration = len(audio) / sr
+
+        color_map: dict[str, str] = {}
+
+        table = Table(
+            title=f"Speaker Timeline — [bold]{audio_file.name}[/bold]",
+            show_lines=False,
+        )
+        table.add_column("Speaker", style="bold", min_width=12)
+        table.add_column("Start", justify="right")
+        table.add_column("End", justify="right")
+        table.add_column("Duration", justify="right")
+
+        for seg in segments:
+            speaker = seg["speaker"]
+            color = _speaker_color(speaker, color_map)
+            duration = seg["end"] - seg["start"]
+            table.add_row(
+                f"[{color}]{speaker}[/{color}]",
+                format_time(seg["start"]),
+                format_time(seg["end"]),
+                format_time(duration),
+            )
+
+        console.print()
+        console.print(table)
+        console.print()
+
+        unique_speakers = {seg["speaker"] for seg in segments}
+
+        summary_lines = [
+            f"[bold]Total duration:[/bold]  {format_time(audio_duration)}",
+            f"[bold]Speakers:[/bold]        {len(unique_speakers)}",
+            f"[bold]Segments:[/bold]        {len(segments)}",
+            f"[bold]Processing time:[/bold] {elapsed:.2f}s",
+        ]
+        console.print(
+            Panel(
+                "\n".join(summary_lines),
+                title="[bold]Summary[/bold]",
+                border_style="blue",
+            )
+        )
+
+        if vtt is not None:
+            from voicetag.vtt import assign_speakers, parse_vtt, write_annotated_vtt
+
+            cues = parse_vtt(vtt)
+            cue_speakers = assign_speakers(cues, segments)
+
+            stem = vtt.stem
+            suffix = vtt.suffix
+            annotated_path = vtt.parent / f"{stem}_diarized{suffix}"
+            result_path = write_annotated_vtt(cue_speakers, annotated_path)
+            console.print(
+                f"[green]Annotated VTT written to[/green] [bold]{result_path}[/bold]"
+            )
+
+        if output is not None:
+            output_data = {
+                "segments": segments,
+                "audio_duration": audio_duration,
+                "num_speakers": len(unique_speakers),
+                "processing_time": elapsed,
+            }
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with open(output, "w") as f:
+                json.dump(output_data, f, indent=2, default=str)
+            console.print(f"[dim]Results saved to {output}[/dim]")
+
+    except VoiceTagError as exc:
+        err_console.print(Panel(str(exc), title="[red]Error[/red]", border_style="red"))
+        raise typer.Exit(code=1)
+
+
+@app.command()
 def enroll(
     name: str = typer.Argument(..., help="Speaker name to enroll."),
     audio_files: list[Path] = typer.Argument(
